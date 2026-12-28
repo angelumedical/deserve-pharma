@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="google" content="notranslate">
+<title>Deserve Pharma</title>
+<meta name="theme-color" content="#0c447c">
+<link rel="manifest" href="pharma.webmanifest">
+<link rel="icon" href="pharma-192.png">
+<style>
+:root{--bg:#f3f5f8;--card:#fff;--txt:#14202e;--mut:#5b6877;--line:#dbe2ea;--ac:#185fa5;--head:#0c447c;--acc:#fff;--bad:#b3261e;--warn:#8a5a00}
+@media (prefers-color-scheme:dark){:root{--bg:#0f141b;--card:#18212c;--txt:#e6edf5;--mut:#9aabbd;--line:#2b3947;--ac:#6bb0ee;--head:#123252;--acc:#06203a;--bad:#ff8a80;--warn:#f0c36a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.45 system-ui,sans-serif}
+header{padding:14px 16px;background:var(--head);color:#eef5fd}header b{font-size:18px}header div{font-size:12px}
+main{padding:12px 12px 90px;max-width:640px;margin:auto}h2{font-size:16px;margin:16px 2px 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:8px}
+.big{font-size:20px;font-weight:700}.mut{color:var(--mut);font-size:13px}.bad{color:var(--bad);font-weight:600}.warn{color:var(--warn);font-weight:600}
+.ligne{display:flex;justify-content:space-between;gap:10px;border-top:1px solid var(--line);padding:6px 0}
+button,input,select{font:inherit;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--txt);padding:10px}
+button{cursor:pointer}.p{background:var(--ac);color:var(--acc);border-color:var(--ac);font-weight:600}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.w{width:100%}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line)}
+nav[hidden]{display:none}nav button{flex:1;border:0;border-radius:0;padding:12px 2px;font-size:12px;color:var(--mut)}nav button.on{color:var(--ac);font-weight:700;box-shadow:inset 0 3px var(--ac)}
+#modal{position:fixed;inset:0;background:#0008;display:none;align-items:flex-end;justify-content:center;z-index:5}
+#modal form{background:var(--card);width:100%;max-width:640px;max-height:90vh;overflow:auto;border-radius:16px 16px 0 0;padding:16px}
+label{display:block;margin-top:10px;font-size:13px;color:var(--mut)}label>*{width:100%;margin-top:3px;color:var(--txt)}
+.med{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);padding:4px 0}.med[hidden]{display:none}
+.med label{flex:1;margin:0;display:flex;align-items:center;gap:10px;font-size:15px;color:var(--txt)}.med label input{width:22px;height:22px;margin:0}.med>input{width:72px}
+</style>
+</head>
+<body>
+<header><b>Deserve Pharma</b><div id="etat">Démarrage…</div></header>
+<main id="app"></main>
+<nav id="nav" hidden></nav>
+<div id="modal"><form id="form"></form></div>
+<script type="module">
+const firebaseConfig={apiKey:"AIzaSyDNy1OIEZcOT_h3OgXLH1kBeSno1DU4yfo",authDomain:"angelus-medical-29d18.firebaseapp.com",projectId:"angelus-medical-29d18",storageBucket:"angelus-medical-29d18.firebasestorage.app",messagingSenderId:"1059948617455",appId:"1:1059948617455:web:8a853a654732efc133451a"};
+const SDK='https://www.gstatic.com/firebasejs/12.19.0/';
+const COLS=['produits','ventes','depenses','mouvements'],col=c=>'ph_'+c;
+const db=Object.fromEntries(COLS.map(c=>[c,[]])),shadow=Object.fromEntries(COLS.map(c=>[c,new Map()]));
+const DEV=[['FC','Franc congolais (FC)'],['USD','Dollar (USD)']];
+const PROPRIO=new Set(['produit','modif','retirer','entree','sortie','annuler','supprimer','export']);
+let F,A,base,auth,owner=false,stops=[],attente={},erreur='',view='accueil',choisi='',medCat=[],submit=null;
+const $=i=>document.getElementById(i);
+const iso=d=>new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,10);
+const today=()=>iso(new Date()),plus=n=>iso(new Date(Date.now()+n*864e5));
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const fmt=(n,d)=>Number(n).toLocaleString('fr-FR')+' '+d;
+const jour=s=>s?s.split('-').reverse().join('/'):'—';
+const plain=o=>JSON.parse(JSON.stringify(o));
+const stable=v=>JSON.stringify(v,(k,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.fromEntries(Object.entries(x).sort()):x);
+let dernier=0;const id=()=>dernier=Math.max(dernier+1,Date.now()*1000+Math.floor(Math.random()*1000));
+const somme=(a,d,f)=>a.filter(x=>x.dev===d).reduce((t,x)=>t+f(x),0);
+const tv=v=>v.qte*v.pu,dm=x=>x.montant;
+const deux=(a,f)=>fmt(somme(a,'FC',f),'FC')+'<br>'+fmt(somme(a,'USD',f),'USD');
+const de=(c,d)=>db[c].filter(x=>x.date.startsWith(d));
+const solde=(d,v)=>somme(de('ventes',d),v,tv)-somme(de('depenses',d),v,dm);
+const soldes=d=>fmt(solde(d,'FC'),'FC')+'<br>'+fmt(solde(d,'USD'),'USD');
+const btn=(a,t,i,c='')=>PROPRIO.has(a)&&!owner?'':`<button type="button" class="${c}" data-a="${a}" data-id="${i??''}">${t}</button>`;
+const list=(a,f,vide)=>a.length?a.map(f).join(''):`<div class="card mut">${vide}</div>`;
+const alerte=p=>[p.qte<=0?'Rupture':p.qte<=p.min?'Stock faible':'',p.exp&&p.exp<=today()?'Périmé':p.exp&&p.exp<=plus(90)?'Expire bientôt':''].filter(Boolean).join(' · ');
+const groupes=d=>Object.values(de('ventes',d).reduce((o,v)=>{(o[v.grp]=o[v.grp]||[]).push(v);return o},{}));
+const carte=(l,b='')=>`<div class="card">${l.map(v=>`<div class="ligne"><span><b>${esc(v.nom)}</b><div class="mut">${v.qte} × ${fmt(v.pu,v.dev)}</div></span><span>${fmt(tv(v),v.dev)}</span></div>`).join('')}<div class="ligne"><b>Total</b><b>${['FC','USD'].filter(d=>l.some(v=>v.dev===d)).map(d=>fmt(somme(l,d,tv),d)).join(' + ')}</b></div>${b}</div>`;
+const depense=x=>`<div class="card"><div class="ligne"><span>${esc(x.libelle)}</span><b>${fmt(x.montant,x.dev)}</b></div>${btn('supprimer','Supprimer',x.id)}</div>`;
+const tuile=(t,v)=>`<div class="card"><div class="mut">${t}</div><div class="big">${v}</div></div>`;
+
+const views={
+accueil(){const t=today(),al=db.produits.filter(alerte);
+return `${erreur?`<div class="card bad">${esc(erreur)}</div>`:''}${tuile(owner?'Solde du mois':'Solde du jour',soldes(owner?t.slice(0,7):t))}${tuile('Ventes du jour',deux(de('ventes',t),tv))}${tuile('Dépenses du jour',deux(de('depenses',t),dm))}
+<div class="row">${btn('vente','+ Nouvelle vente',null,'p w')}${btn('depense','+ Dépense',null,'w')}</div>
+<h2>Alertes stock et péremption</h2>${list(al,p=>`<div class="card"><b>${esc(p.nom)}</b><div class="warn">${alerte(p)}</div><div class="mut">Stock ${p.qte} · expire le ${jour(p.exp)}</div></div>`,'Aucune alerte')}`},
+vente(){const t=today();
+return `<div class="row">${btn('vente','+ Nouvelle vente',null,'p w')}</div>${tuile('TOTAL des ventes du '+jour(t),deux(de('ventes',t),tv))}${list(groupes(t).reverse(),l=>carte(l,btn('annuler','Annuler la vente',l[0].id)),'Aucune vente aujourd\'hui')}`},
+medicaments(){
+return `<div class="row">${btn('produit','+ Nouveau médicament',null,'p w')}</div><h2>Liste et prix</h2>${list(db.produits.slice().sort((a,b)=>a.nom.localeCompare(b.nom)),p=>`<div class="card"><b>${esc(p.nom)}</b><div>Prix : <b>${fmt(p.prix,p.dev)}</b></div><div>Stock : <b>${p.qte}</b> <span class="mut">· expire le ${jour(p.exp)}</span></div><div class="warn">${alerte(p)}</div><div class="row">${btn('modif','Modifier',p.id)}${btn('entree','Entrée',p.id)}${btn('sortie','Sortie',p.id)}${btn('retirer','Retirer',p.id)}</div></div>`,'Liste vide')}
+<h2>Derniers mouvements</h2>${list(db.mouvements.slice(-10).reverse(),m=>`<div class="card">${jour(m.date)} · ${esc(m.type)} de ${m.qte} — ${esc(m.nom)}</div>`,'Aucun mouvement')}`},
+rapport(){const d=owner&&choisi?choisi:today();
+return `<h2>Rapport du ${jour(d)}</h2>${owner?`<input id="jour" type="date" class="w" aria-label="Date du rapport" value="${d}">`:''}
+<h2>Ventes</h2>${list(groupes(d),l=>carte(l),'Aucune vente')}${tuile('Total des ventes',deux(de('ventes',d),tv))}
+<h2>Dépenses</h2>${list(de('depenses',d),depense,'Aucune dépense')}<div class="row">${btn('depense','+ Dépense')}</div>${tuile('Solde du jour',soldes(d))}
+<div class="row">${btn('copier','Copier le rapport',d,'p w')}</div>
+${owner?`<h2>Mois ${jour(d.slice(0,7))}</h2><div class="card">Ventes :<br><b>${deux(de('ventes',d.slice(0,7)),tv)}</b><br>Dépenses :<br><b>${deux(de('depenses',d.slice(0,7)),dm)}</b><br>Solde :<br><b>${soldes(d.slice(0,7))}</b></div><div class="row">${btn('export','Copier la sauvegarde')}</div>`:''}`}};
+const texte=d=>['DESERVE PHARMA - RAPPORT DU '+jour(d),'','Ventes :',...de('ventes',d).map(v=>`- ${v.nom} x ${v.qte} = ${fmt(tv(v),v.dev)}`),'','Dépenses :',...de('depenses',d).map(x=>`- ${x.libelle} : ${fmt(x.montant,x.dev)}`),'',...['FC','USD'].map(v=>`${v} : ventes ${fmt(somme(de('ventes',d),v,tv),v)}, dépenses ${fmt(somme(de('depenses',d),v,dm),v)}, solde ${fmt(solde(d,v),v)}`)].join('\n');
+function draw(){$('app').innerHTML=views[view]();$('nav').innerHTML=[['accueil','Accueil'],['vente','Vente'],['medicaments','Médicaments'],['rapport','Rapport']].map(([k,t])=>`<button data-a="nav" data-id="${k}" class="${k===view?'on':''}">${t}</button>`).join('')}
+
+const close=()=>{$('modal').style.display='none';submit=null};
+function ask(title,fields,ok){
+$('form').innerHTML=`<b>${title}</b>`+fields.map(([k,l,type='text',v='',opt])=>type==='meds'?`<label>Nom du médicament<input id="cherche" type="search" autocomplete="off" placeholder="Écrivez le nom" enterkeyhint="search"></label><div class="mut" style="margin-top:10px">${l}</div><div class="warn" id="rien" hidden>Introuvable ou sans stock.</div>`+opt.map((p,i)=>`<div class="med"><label><input type="checkbox" name="mc${i}">${esc(p.nom)} — ${fmt(p.prix,p.dev)}</label><input type="number" name="mq${i}" value="1" min="1" step="1" inputmode="numeric" aria-label="Quantité de ${esc(p.nom)}"></div>`).join(''):`<label>${l}${type==='select'?`<select name="${k}">${opt.map(([a,b])=>`<option value="${a}">${b}</option>`).join('')}</select>`:`<input name="${k}" type="${type}" value="${esc(v)}" ${type==='number'?'min="0" step="any" inputmode="decimal"':''}>`}</label>`).join('')+`<div class="card big" id="tot" style="margin-top:10px" hidden></div><div id="err" class="bad"></div><div class="row"><button class="p">Enregistrer</button>${btn('close','Annuler')}</div>`;
+$('modal').style.display='flex';submit=ok}
+function total(){const f=$('form');if(!f.mc0||!$('tot'))return;const l=medCat.map((p,i)=>({dev:p.dev,m:f['mc'+i].checked?p.prix*(+f['mq'+i].value||0):0})).filter(c=>c.m);$('tot').hidden=false;$('tot').textContent='Total : '+(['FC','USD'].filter(v=>l.some(c=>c.dev===v)).map(v=>fmt(somme(l,v,c=>c.m),v)).join(' + ')||'0 FC')}
+const simple=t=>t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+$('form').addEventListener('input',e=>{if(e.target.id==='cherche'){const t=simple(e.target.value);let n=0;$('form').querySelectorAll('.med').forEach((r,i)=>{const ok=simple(medCat[i].nom).includes(t);if(ok)n++;r.hidden=!ok&&!$('form')['mc'+i].checked});$('rien').hidden=n>0}total()});
+$('form').addEventListener('change',total);
+$('form').addEventListener('keydown',e=>{if(e.target.id==='cherche'&&e.key==='Enter')e.preventDefault()});
+$('form').addEventListener('submit',e=>{e.preventDefault();const d=Object.fromEntries(new FormData($('form')));const err=submit&&submit(d);if(err){$('err').textContent=err;return}close();save();draw()});
+
+// n'envoie que ce qui a changé ; les quantités sont additionnées entre téléphones
+function save(){const lot=F.writeBatch(base);let n=0;
+for(const c of COLS){const vus=new Set();
+for(const r of db[c]){const k=String(r.id),now=plain(r),old=shadow[c].get(k);vus.add(k);
+if(!old){lot.set(F.doc(base,col(c),k),now);n++}else{const ch={};for(const f in now)if(stable(now[f])!==stable(old[f]))ch[f]=c==='produits'&&f==='qte'?F.increment(now[f]-old[f]):now[f];if(Object.keys(ch).length){lot.update(F.doc(base,col(c),k),ch);n++}}
+shadow[c].set(k,now)}
+for(const k of [...shadow[c].keys()])if(!vus.has(k)){lot.delete(F.doc(base,col(c),k));shadow[c].delete(k);n++}}
+if(n)lot.commit().catch(e=>{erreur='Une opération a été refusée ('+e.code+').';draw()})}
+
+document.addEventListener('click',e=>{const el=e.target.closest('[data-a]');if(!el)return;const a=el.dataset.a,x=Number(el.dataset.id)||null,p=db.produits.find(p=>p.id===x);
+if(PROPRIO.has(a)&&!owner)return;
+const copie=(t,ok)=>{const fb=()=>ask('Copiez ce texte',[['t','Texte','text',t]],()=>{});navigator.clipboard?navigator.clipboard.writeText(t).then(()=>el.textContent=ok,fb):fb()};
+if(a==='nav'){view=el.dataset.id;draw();scrollTo(0,0)}
+else if(a==='close')close();
+else if(a==='deconnexion')ask('Se déconnecter ? Il faudra internet pour se reconnecter.',[],()=>{setTimeout(()=>A.signOut(auth))});
+else if(a==='copier')copie(texte(el.dataset.id&&/-/.test(el.dataset.id)?el.dataset.id:today()),'✓ Rapport copié');
+else if(a==='export')copie(JSON.stringify(db),'✓ Copiée');
+else if(a==='produit'||a==='modif'){const o=p||{};ask(p?'Modifier le médicament':'Nouveau médicament',[['nom','Nom du médicament','text',o.nom||''],['prix','Prix de vente (unité)','number',o.prix||''],['dev','Monnaie','select','',o.dev==='USD'?[DEV[1],DEV[0]]:DEV],...(p?[]:[['qte','Quantité en stock','number']]),['min','Seuil d\'alerte','number',o.min??10],['exp','Date de péremption','date',o.exp||'']],d=>{if(!d.nom.trim()||!(+d.prix>0))return 'Nom et prix obligatoires.';const v={nom:d.nom.trim(),prix:+d.prix,dev:d.dev,min:+d.min,exp:d.exp};p?Object.assign(p,v):db.produits.push({...v,id:id(),qte:Math.floor(+d.qte)||0})})}
+else if(a==='retirer')ask('Retirer « '+esc(p.nom)+' » de la liste ? Touchez Enregistrer pour confirmer.',[],()=>{db.produits=db.produits.filter(y=>y!==p)});
+else if(a==='entree'||a==='sortie'){const s=a==='sortie';ask((s?'Sortie : ':'Entrée : ')+esc(p.nom),[['q','Quantité','number']],d=>{const n=+d.q;if(!Number.isInteger(n)||n<1)return 'Quantité invalide.';if(s&&n>p.qte)return 'Stock insuffisant ('+p.qte+').';p.qte+=s?-n:n;db.mouvements.push({id:id(),date:today(),type:s?'Sortie':'Entrée',qte:n,nom:p.nom})})}
+else if(a==='vente'){const dispo=db.produits.filter(p=>p.qte>0).sort((a,b)=>a.nom.localeCompare(b.nom));if(!dispo.length){ask('Aucun médicament en stock.',[],()=>{});return}medCat=dispo;
+ask('Nouvelle vente',[['m','Cochez et indiquez la quantité','meds','',dispo]],d=>{const ch=dispo.map((p,i)=>({p,n:Number(d['mq'+i]),on:d['mc'+i]})).filter(c=>c.on);if(!ch.length)return 'Cochez au moins un médicament.';
+for(const c of ch){if(!Number.isInteger(c.n)||c.n<1)return 'Quantité invalide : '+c.p.nom;if(c.n>c.p.qte)return 'Stock insuffisant : '+c.p.nom+' ('+c.p.qte+').'}
+const grp=id();ch.forEach(({p,n})=>{p.qte-=n;db.ventes.push({id:id(),grp,date:today(),mid:p.id,nom:p.nom,qte:n,pu:p.prix,dev:p.dev})})});total()}
+else if(a==='annuler'){const v=db.ventes.find(v=>v.id===x),l=db.ventes.filter(y=>y.grp===v.grp);ask('Annuler toute la vente ? Touchez Enregistrer pour confirmer.',[],()=>{l.forEach(y=>{const m=db.produits.find(p=>p.id===y.mid);if(m)m.qte+=y.qte});db.ventes=db.ventes.filter(y=>!l.includes(y))})}
+else if(a==='depense')ask('Nouvelle dépense',[['libelle','Libellé'],['montant','Montant','number'],['dev','Monnaie','select','',DEV]],d=>{if(!d.libelle.trim()||!(+d.montant>0))return 'Libellé et montant obligatoires.';db.depenses.push({id:id(),date:today(),libelle:d.libelle.trim(),montant:+d.montant,dev:d.dev})});
+else if(a==='supprimer'){const y=db.depenses.find(y=>y.id===x);ask('Supprimer la dépense « '+esc(y.libelle)+' » ? Touchez Enregistrer pour confirmer.',[],()=>{db.depenses=db.depenses.filter(z=>z!==y)})}
+});
+document.addEventListener('change',e=>{if(e.target.id==='jour'){choisi=e.target.value;draw()}});
+
+function etat(){const att=Object.values(attente).some(Boolean);
+$('etat').innerHTML=(navigator.onLine?'En ligne':'Hors ligne')+(att?' · envoi en attente':'')+(auth&&auth.currentUser?` · ${owner?'Propriétaire':'Vendeur'} · <button type="button" data-a="deconnexion" style="padding:2px 8px;font-size:12px">Quitter</button>`:'')}
+addEventListener('online',etat);addEventListener('offline',etat);
+const message=t=>{$('nav').hidden=true;$('app').innerHTML=`<div class="card">${t}</div>`};
+function connexion(msg=''){close();$('nav').hidden=true;$('app').innerHTML=`<form id="login" class="card"><b>Connexion</b><label>Adresse e-mail<input name="email" type="email" required autocomplete="username"></label><label>Mot de passe<input name="mdp" type="password" required autocomplete="current-password"></label><div class="bad">${msg}</div><div class="row"><button class="p w">Se connecter</button></div></form>`;
+$('login').addEventListener('submit',async e=>{e.preventDefault();const f=e.target;try{await A.signInWithEmailAndPassword(auth,f.email.value.trim(),f.mdp.value)}catch(x){connexion(x.code==='auth/network-request-failed'?'Internet est nécessaire pour la première connexion.':'E-mail ou mot de passe incorrect.')}})}
+async function role(u){const k='pharma-role-'+u.uid,connu=localStorage.getItem(k);if(connu)return connu;
+for(const [d,r] of [['proprio','proprio'],['vendeur','vendeur']]){try{await F.getDocFromServer(F.doc(base,'ph_acces',d));localStorage.setItem(k,r);return r}catch(e){if(e.code!=='permission-denied')return null}}
+return null}
+function arreter(){stops.forEach(s=>s());stops=[];attente={};COLS.forEach(c=>{db[c]=[];shadow[c]=new Map()})}
+function ecouter(){const recus=new Set();
+stops=COLS.map(c=>F.onSnapshot(F.collection(base,col(c)),{includeMetadataChanges:true},snap=>{const avant=new Map(db[c].map(r=>[String(r.id),r]));
+db[c]=snap.docs.map(d=>{const v=plain(d.data()),o=avant.get(d.id);if(!o)return v;Object.keys(o).forEach(k=>delete o[k]);return Object.assign(o,v)}).sort((a,b)=>a.id-b.id);
+shadow[c]=new Map(db[c].map(r=>[String(r.id),plain(r)]));attente[c]=snap.metadata.hasPendingWrites;recus.add(c);etat();
+if(recus.size===COLS.length){$('nav').hidden=false;draw()}},
+e=>message('Accès impossible aux données ('+esc(e.code)+'). Vérifiez les règles Firebase.')))}
+(async()=>{try{const [app,au,fs]=await Promise.all(['app','auth','firestore'].map(m=>import(SDK+'firebase-'+m+'.js')));A=au;F=fs;
+// nom distinct : la connexion reste séparée de l'autre application sur le même téléphone
+const appli=app.initializeApp(firebaseConfig,'pharmacie');auth=A.getAuth(appli);
+base=F.initializeFirestore(appli,{localCache:F.persistentLocalCache({tabManager:F.persistentMultipleTabManager()})});
+A.onAuthStateChanged(auth,async u=>{arreter();etat();if(!u)return connexion();message('Chargement des données…');const r=await role(u);
+if(!r)return message('Accès impossible. Vérifiez internet et que ce compte est autorisé. <button type="button" data-a="deconnexion">Quitter</button>');
+owner=r==='proprio';view='accueil';choisi='';erreur='';etat();ecouter()});
+}catch(e){message('Démarrage impossible. Ouvrez l\'application une fois avec internet. ('+esc(e.message)+')')}})();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('pharma-sw.js');
+</script>
+</body>
+</html>
